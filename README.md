@@ -181,8 +181,8 @@ Good to know:
 
 - The photo goes to the model as it is, only turned upright. It is not
   cropped or straightened, so fill the frame with one page.
-- A photo has to be a JPEG or a PNG; that is what a phone's camera gives a
-  browser. Anything else is refused.
+- A photo has to be a JPEG or a PNG; that is what a phone's camera normally
+  gives a browser. Anything else is refused.
 - The numbers in [Accuracy](#accuracy) were measured on scans, not on
   photos.
 - Review and edit the markdown after the session, not while it runs: the
