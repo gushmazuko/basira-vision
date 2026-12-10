@@ -536,6 +536,26 @@ def _finish(reporter: Reporter, stage: str, result: RunResult, page_file: PageFi
     return result.exit_code()
 
 
+_MARKERS_HELP = ("Ask for a marker after every sentence and remove the markers from the text: "
+                 "gets pages through that the model stops with RECITATION")
+
+
+def _recitation_hint(failed: Dict[int, str], sentence_markers: bool, retry: Optional[List] = None) -> List[Hint]:
+    """Pages stopped with RECITATION usually stop again on a plain retry: name the option that helps.
+
+    ``retry`` is the command that reads the failed pages again, when one command does.
+    """
+    blocked = [page for page, reason in failed.items() if "RECITATION" in reason.upper()]
+    if not blocked or sentence_markers:
+        return []
+    stopped = f"{pages_label(blocked)} stopped with RECITATION"
+    if retry:
+        return [Hint("blocked", command_line(*retry, "--sentence-markers"), command=True,
+                     note=f"{stopped}: a retry without the markers usually stops again")]
+    return [Hint("blocked", stopped,
+                 note="a retry without the markers usually stops again: add --sentence-markers to it")]
+
+
 def _span(pages: Iterable[int]) -> Optional[str]:
     """``5`` or ``5-9`` for pages without a gap, as --page-range takes them; None otherwise."""
     pages = sorted(pages)
@@ -624,6 +644,7 @@ def main():
               help="Token budget per image (model default if not set)")
 @click.option("--thinking-level", type=click.Choice(THINKING_LEVELS, case_sensitive=False),
               help="Reasoning effort (model default if not set)")
+@click.option("--sentence-markers", is_flag=True, help=_MARKERS_HELP)
 @click.option("--model", "-m", help="Model name (overrides GEMINI_MODEL)")
 @click.option("--custom-prompt", help="OCR prompt text, or a path to a prompt file")
 @click.option("--prompts-dir", type=click.Path(file_okay=False, path_type=Path),
@@ -637,8 +658,9 @@ def main():
 @_overwrite_options("Replace the existing output: all of it, or only the pages of --page-range "
                     "(the other pages stay; options you type apply to the replaced pages only)")
 @_command("ocr")
-def ocr(reporter, pdf_file, source_language, page_range, dpi, strips, media_resolution, thinking_level, model,
-        custom_prompt, prompts_dir, output_dir, image_format, no_images, resume, overwrite, force_restart):
+def ocr(reporter, pdf_file, source_language, page_range, dpi, strips, media_resolution, thinking_level,
+        sentence_markers, model, custom_prompt, prompts_dir, output_dir, image_format, no_images, resume,
+        overwrite, force_restart):
     """Read every page of a scanned PDF with a vision model into markdown.
 
     Writes <workspace>/<name>/<name>.md with one <!-- Page N --> block per page.
@@ -655,8 +677,10 @@ def ocr(reporter, pdf_file, source_language, page_range, dpi, strips, media_reso
     document_dir = settings.workspace_dir(output_dir) / pdf_file.stem
     output_path = document_dir / f"{pdf_file.stem}.md"
     reporter.log_to(output_path)
+    # Sentence markers are a way to get a reply, not a setting of the text: they are not recorded
+    # in the file, and any run may add them, also a --resume.
     base = ["ocr", pdf_file, *_option("--page-range", page_range), *_option("--output-dir", output_dir),
-            *(["--no-images"] if no_images else [])]
+            *(["--no-images"] if no_images else []), *(["--sentence-markers"] if sentence_markers else [])]
     run_settings = {
         "source_language": source_language.strip().lower(),
         "ai_model": model or settings.gemini_model,
@@ -749,6 +773,8 @@ def ocr(reporter, pdf_file, source_language, page_range, dpi, strips, media_reso
         details.append(f"media resolution {media_resolution}")
     if thinking_level:
         details.append(f"thinking {thinking_level}")
+    if sentence_markers:
+        details.append("sentence markers")
     reporter.emit(RunStarted("ocr", display_path(pdf_file), display_path(output_path), " · ".join(details),
                              pages=list(range(1, total + 1)), todo=todo, done_before=sorted(done_before)))
     if replacing and keep_file:
@@ -775,7 +801,7 @@ def ocr(reporter, pdf_file, source_language, page_range, dpi, strips, media_reso
 
         def read_page(number: int):
             return lambda: provider.extract_text(renderer.render(number, target_dir), prompt, strips,
-                                                 media_resolution, thinking_level)
+                                                 media_resolution, thinking_level, sentence_markers)
 
         tasks = [PageTask(n, read_page(n), "reading") for n in todo]
         result = run_pages(tasks, page_file, provider, reporter, set(range(1, total + 1)))
@@ -783,6 +809,9 @@ def ocr(reporter, pdf_file, source_language, page_range, dpi, strips, media_reso
     unreached = [n for n in requested if overwrite and keep_file and n not in result.done
                  and n not in result.failed]
     hints = _resume_hints(result, rerun, unreached, bool(typed_settings))
+    # One command retries the failed pages unless they were read with typed settings or not reached.
+    plain_retry = result.outcome == "done" and not typed_settings
+    hints += _recitation_hint(result.failed, sentence_markers, [*rerun, "--resume"] if plain_retry else None)
     outside = set(range(1, total + 1)) - page_file.completed() - set(page_file.failed()) - set(requested)
     if outside and result.outcome == "done":
         span = _span(outside)
@@ -830,6 +859,7 @@ def _book_name(ctx, param, value: str) -> str:
               help="Token budget per image (model default if not set)")
 @click.option("--thinking-level", type=click.Choice(THINKING_LEVELS, case_sensitive=False),
               help="Reasoning effort (model default if not set)")
+@click.option("--sentence-markers", is_flag=True, help=_MARKERS_HELP)
 @click.option("--model", "-m", help="Model name (overrides GEMINI_MODEL)")
 @click.option("--custom-prompt", help="OCR prompt text, or a path to a prompt file")
 @click.option("--prompts-dir", type=click.Path(file_okay=False, path_type=Path),
@@ -841,8 +871,8 @@ def _book_name(ctx, param, value: str) -> str:
 @click.option("--port", type=click.IntRange(0, 65535), default=8765, show_default=True,
               help="Port to listen on (0: any free port)")
 @_command("capture")
-def capture(reporter, name, source_language, strips, media_resolution, thinking_level, model, custom_prompt,
-            prompts_dir, output_dir, host, port):
+def capture(reporter, name, source_language, strips, media_resolution, thinking_level, sentence_markers, model,
+            custom_prompt, prompts_dir, output_dir, host, port):
     """Read the pages of a paper book from a phone camera.
 
     Shows a QR code and an address to open on a phone that is on the same
@@ -857,7 +887,7 @@ def capture(reporter, name, source_language, strips, media_resolution, thinking_
     images_dir = document_dir / "images"
     reporter.log_to(output_path)
     base = ["capture", name, *_option("--output-dir", output_dir), *_option("--host", host, "0.0.0.0"),
-            *_option("--port", port, 8765)]
+            *_option("--port", port, 8765), *(["--sentence-markers"] if sentence_markers else [])]
     run_settings = {
         "source_language": source_language.strip().lower(),
         "ai_model": model or settings.gemini_model,
@@ -938,7 +968,8 @@ def capture(reporter, name, source_language, strips, media_resolution, thinking_
                     page_file.set_field("processing_status", "In progress")
                 session = CaptureSession(
                     page_file, images_dir,
-                    lambda image: provider.extract_text(image, prompt, strips, media_resolution, thinking_level),
+                    lambda image: provider.extract_text(image, prompt, strips, media_resolution, thinking_level,
+                                                        sentence_markers),
                     reporter.emit,
                 )
                 provider.on_retry = session.on_retry
@@ -956,6 +987,8 @@ def capture(reporter, name, source_language, strips, media_resolution, thinking_
                     details.append(f"media resolution {media_resolution}")
                 if thinking_level:
                     details.append(f"thinking {thinking_level}")
+                if sentence_markers:
+                    details.append("sentence markers")
                 address = host if host not in ("0.0.0.0", "") else (local_address() or socket.gethostname())
                 no_photo = {n: reason for n, reason in page_file.failed().items() if n not in to_read}
                 reporter.emit(CaptureStarted("capture", "phone camera", display_path(output_path), " · ".join(details),
@@ -1006,6 +1039,7 @@ def capture(reporter, name, source_language, strips, media_resolution, thinking_
                 it, has = ("it", "has") if len(without) == 1 else ("them", "have")
                 hints.append(Hint("retake", f"{pages_label(without)} {has} no photo",
                                   note=f"retake {it} from the phone"))
+        hints += _recitation_hint(failed, sentence_markers, rerun)
         hints.append(Hint("output", display_path(output_path)))
         if images_dir.is_dir():
             hints.append(Hint("images", display_path(images_dir)))

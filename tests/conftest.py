@@ -23,6 +23,7 @@ class FakeProvider:
         self.on_page = {}  # page -> callable run before answering
         self.ocr_calls = []
         self.ocr_requests = []  # (page, prompt, strips, media_resolution, thinking_level)
+        self.marker_pages = []  # pages asked for with sentence markers
         self.prompts = []
         self.connection_warning = None
         self.connection_error = None
@@ -33,10 +34,12 @@ class FakeProvider:
         return self.connection_warning
 
     def extract_text(self, image_path: Path, prompt: str, strips: int = 0, media_resolution=None,
-                     thinking_level=None) -> str:
+                     thinking_level=None, sentence_markers=False) -> str:
         number = int(re.search(r"(\d+)", image_path.stem).group(1))
         self.ocr_calls.append(number)
         self.ocr_requests.append((number, prompt, strips, media_resolution, thinking_level))
+        if sentence_markers:
+            self.marker_pages.append(number)
         if number in self.on_page:
             self.on_page[number]()
         if number in self.raise_on_page:

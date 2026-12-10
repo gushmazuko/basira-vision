@@ -392,6 +392,49 @@ def test_blocked_pages_do_not_stop_the_run_like_a_dead_endpoint(provider, make_p
     assert "in a row" not in result.stderr
 
 
+def test_blocked_pages_get_through_with_sentence_markers_on_a_resume(provider, make_pdf, tmp_path):
+    pdf = make_pdf(3)
+    provider.raise_on_page = {2: UnfinishedReplyError("reply stopped: RECITATION")}
+    result = run("ocr", pdf)
+    assert result.exit_code == 3
+    assert ('ocr hint    label=blocked text="basira ocr book.pdf --resume --sentence-markers" '
+            'note="page 2 stopped with RECITATION: a retry without the markers usually stops again"') in result.stderr
+    assert provider.marker_pages == []
+
+    provider.raise_on_page = {}
+    provider.ocr_calls.clear()
+    result = run("ocr", pdf, "--resume", "--sentence-markers")
+    assert result.exit_code == 0, result.output
+    assert provider.ocr_calls == [2] and provider.marker_pages == [2]
+    assert "sentence markers" in result.stderr.splitlines()[0]
+    meta, _ = pages_of(ocr_output(tmp_path))
+    assert not any("marker" in key for key in meta)  # a way to get a reply, not a setting of the text
+
+    provider.marker_pages.clear()
+    assert run("ocr", pdf, "--overwrite", "--page-range", "3").exit_code == 0
+    assert provider.marker_pages == []  # the option is typed for a run, the file does not keep it
+
+
+def test_a_page_blocked_despite_the_markers_is_not_told_to_add_them(provider, make_pdf):
+    pdf = make_pdf(2)
+    provider.raise_on_page = {2: UnfinishedReplyError("reply stopped: RECITATION")}
+    result = run("ocr", pdf, "--sentence-markers")
+    assert result.exit_code == 3
+    assert provider.marker_pages == [1, 2]
+    assert "blocked" not in result.stderr
+    assert "basira ocr book.pdf --sentence-markers --resume" in result.stderr  # the retry keeps the option
+
+
+def test_blocked_pages_of_a_partial_overwrite_are_told_the_option_in_words(provider, make_pdf):
+    pdf = make_pdf(3)
+    assert run("ocr", pdf).exit_code == 0
+    provider.raise_on_page = {2: UnfinishedReplyError("reply stopped: RECITATION")}
+    result = run("ocr", pdf, "--overwrite", "--page-range", "2", "--strips", "2")
+    assert result.exit_code == 1
+    assert ('label=blocked text="page 2 stopped with RECITATION" '
+            'note="a retry without the markers usually stops again: add --sentence-markers to it"') in result.stderr
+
+
 # ---------------------------------------------------------------------------- found by cross review
 
 

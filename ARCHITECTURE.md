@@ -37,7 +37,8 @@ src/basira_vision/
 │   └── gemini.py              Gemini-protocol client: Google API or a compatible gateway,
 │                              retries on 408/429/5xx and transport errors, honors Retry-After,
 │                              announces every retry through on_retry; for OCR also page strips,
-│                              media resolution and thinking level, 300 s timeout for heavy requests
+│                              media resolution and thinking level, 300 s timeout for heavy requests,
+│                              and sentence markers: asked for in the prompt, removed from the reply
 ├── processing/
 │   ├── pdf_converter.py       page count, --page-range parsing, page rendering (PyMuPDF)
 │   ├── prompt_loader.py       prompt lookup: user --prompts-dir first, then built-ins
@@ -97,7 +98,15 @@ every page. That gives the resume behavior:
   `UnfinishedReplyError`, so the page is recorded as failed with the reason
   and `--resume` retries it. It is a problem of that page, so it does not
   count toward the consecutive failures that stop a run. A reply that
-  finished normally with no text is a blank page.
+  finished normally with no text is a blank page;
+- `--sentence-markers` is for pages Gemini stops with RECITATION, a reply
+  that repeats a known text word for word. A note appended to the OCR prompt
+  (`providers/gemini.py::MARKERS_NOTE`) asks for `[sentence]` after every
+  sentence, and `strip_markers` takes the markers out of the reply before
+  the page is written, so nothing downstream ever sees one. It is a way to
+  get a reply, not a setting of the text: it is not recorded in the
+  frontmatter, any run may add it (also a `--resume`), and the commands a
+  run suggests keep it.
 
 A failed page keeps its reason inside the marker and has no body. Pandoc
 drops HTML comments, so a failure never reaches the typeset book. Text

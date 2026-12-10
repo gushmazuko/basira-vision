@@ -6,6 +6,16 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-10
+
+Pages that failed because Gemini stopped its reply with RECITATION can be read in another way.
+
+### Added
+
+- Retry pages that failed with `reply stopped: RECITATION` in another way: `basira ocr mybook.pdf --resume --sentence-markers` asks the model to write a marker after every sentence and removes the markers from the text before the page is written
+- Use `--sentence-markers` with `basira capture` as well
+- Show the command that retries with `--sentence-markers` at the end of a run in which pages were stopped with RECITATION
+
 ## [0.3.0] - 2026-11-24
 
 A paper book can be read page by page with a phone camera, and every run now leaves a log file.
@@ -129,7 +139,8 @@ First public release.
 - Add custom prompt directories (`--prompts-dir`, `BASIRA_PROMPTS_DIR`)
 - Add Gemini-protocol gateways through `GEMINI_BASE_URL`
 
-[Unreleased]: https://github.com/gushmazuko/basira-vision/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/gushmazuko/basira-vision/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/gushmazuko/basira-vision/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/gushmazuko/basira-vision/compare/v0.2.4...v0.3.0
 [0.2.4]: https://github.com/gushmazuko/basira-vision/compare/v0.2.3...v0.2.4
 [0.2.3]: https://github.com/gushmazuko/basira-vision/compare/v0.2.2...v0.2.3

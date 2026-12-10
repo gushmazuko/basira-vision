@@ -968,6 +968,20 @@ def test_a_rejected_key_during_the_session_is_reported_and_ends_with_an_error(pr
     assert 'text="basira capture book --host 127.0.0.1 --port' in result.stderr
 
 
+def test_capture_reads_with_sentence_markers_when_asked(provider, phone_key, tmp_path):
+    provider.raise_on_page = {1: UnfinishedReplyError("reply stopped: RECITATION")}
+    result = capture("book", phone=shoot_pages(1))
+    assert result.exit_code == 1 and provider.marker_pages == []
+    assert "--sentence-markers\" note=\"page 1 stopped with RECITATION" in result.stderr
+
+    provider.raise_on_page = {}
+    result = capture("book", "--sentence-markers", phone=lambda base: read_pages(base, 1))
+    assert result.exit_code == 0, result.output
+    assert provider.marker_pages == [1] and "sentence markers" in result.stderr
+    meta, pages = read_page_document(book_output(tmp_path).read_text())
+    assert [p.text for p in pages] == ["text of page 1"] and not any("marker" in key for key in meta)
+
+
 def test_ocr_resume_on_a_captured_book_reports_no_conflict(provider, phone_key, make_pdf, tmp_path):
     assert capture("book", "--strips", "3", phone=shoot_pages(1)).exit_code == 0
     result = run("ocr", make_pdf(2), "--resume")

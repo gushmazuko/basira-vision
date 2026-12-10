@@ -132,6 +132,22 @@ at the token limit) is recorded as failed with the reason, so `--resume`
 retries it. A page the model finished with no text at all is kept as a
 blank page.
 
+Gemini stops a reply that repeats a known text word for word, with the
+reason RECITATION, and a faithful transcription of a published book can be
+exactly that. Such a page usually stops again when it is retried.
+`--sentence-markers` is there to get it through: the model is asked to
+write a marker after every sentence, so the reply no longer matches the
+known text, and basira removes the markers before it writes the page:
+
+```bash
+basira ocr mybook.pdf --resume --sentence-markers   # retry the failed pages with markers
+```
+
+The option belongs to one run and is not recorded in the file, so it can be
+added to a `--resume` and has to be typed again on the next run. Use it
+only where pages are stopped: the model writes more, and the accuracy
+figures below were measured without it.
+
 `--resume` continues the same job. The settings that shape the text
 (language, model, prompt, `--strips`, `--dpi` and the other OCR options)
 are recorded in the file's frontmatter, and `--resume` reuses them, so the
@@ -333,6 +349,7 @@ shows), `-v`/`--verbose` and `--no-log` (see [The log file](#the-log-file)).
 | `--strips` | also send N overlapping full-resolution horizontal strips of each page in the same request, 0–8 (default 0; 3 recommended) |
 | `--thinking-level` | reasoning effort: `low`, `medium`, `high` or `xhigh` (default: not sent, the model decides; leave it unset) |
 | `--media-resolution` | token budget per image: `low`, `medium`, `high` or `ultra_high` (default: the model's; leave it unset) |
+| `--sentence-markers` | ask the model for a marker after every sentence and remove the markers from the text: for pages the model stops with RECITATION; not recorded in the file, type it on every run that needs it |
 | `--model`, `-m` | model name, overrides `GEMINI_MODEL` |
 | `--custom-prompt` | prompt text, or a path to a prompt file |
 | `--prompts-dir` | your own prompt directory (see [docs/prompts.md](docs/prompts.md)) |
@@ -376,7 +393,7 @@ between has to allow that. The measurements are in [Accuracy](#accuracy).
 
 | Option | Purpose |
 |--------|---------|
-| `--source-language`, `--strips`, `--thinking-level`, `--media-resolution`, `--model`, `--custom-prompt`, `--prompts-dir`, `--output-dir` | the same as for `ocr` |
+| `--source-language`, `--strips`, `--thinking-level`, `--media-resolution`, `--sentence-markers`, `--model`, `--custom-prompt`, `--prompts-dir`, `--output-dir` | the same as for `ocr` |
 | `--host` | address to listen on (default `0.0.0.0`: every network interface of the computer) |
 | `--port` | port to listen on (default 8765; `0` takes any free port) |
 

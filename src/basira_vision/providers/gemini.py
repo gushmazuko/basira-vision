@@ -2,11 +2,12 @@
 
 import io
 import math
+import re
 import time
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 from urllib.parse import urlsplit
 
 import httpx
@@ -45,6 +46,53 @@ STRIPS_NOTE = (
     "- Read every word letter by letter from the strips, where small letters and signs are clearest.\n"
     "- Transcribe the page once: a line that appears in two overlapping strips is written only once."
 )
+
+# Gemini stops a reply that repeats a known text word for word (finish reason RECITATION), and a
+# faithful transcription of a published book is exactly that. With --sentence-markers the model is
+# asked for a marker after every sentence, so the reply no longer matches the text; the markers
+# are taken out again before the page is returned. The marker is a word in brackets: in our tests
+# a word got a blocked page through and a run of signs (###) did not, and the brackets keep it
+# apart from the same word in the text of a book.
+_MARKER_WORD = "sentence"
+SENTENCE_MARKER = f"[{_MARKER_WORD}]"
+MARKERS_NOTE = (
+    "\n\nSENTENCE MARKERS:\n"
+    "- Write {marker} after every sentence of the transcription: exactly these Latin letters in square "
+    "brackets, never translated.\n"
+    "- A heading, a list item, a line of verse or any other line that does not end a sentence gets one "
+    "at its end too.\n"
+    "- The markers are removed automatically afterwards. They change nothing else: transcribe the text "
+    "itself exactly as the rules above say."
+)
+# One marker or several in a row with the blanks before them; a model may escape the brackets.
+_MARKERS = re.compile(rf"(?:[ \t]*\\?\[{_MARKER_WORD}\\?\])+", re.IGNORECASE)
+
+
+def strip_markers(text: str) -> Tuple[str, int]:
+    """The text without its sentence markers, and how many places held one.
+
+    A marker goes together with the blanks before it, so ``one. [sentence] Two.`` becomes
+    ``one. Two.``; one written right against the next word leaves a blank in its place. A line
+    that held nothing else goes as a whole.
+    """
+    found = 0
+
+    def join(match: "re.Match[str]") -> str:
+        nonlocal found
+        found += 1
+        return " " if match.start() > 0 and match.string[match.end():match.end() + 1].isalnum() else ""
+
+    lines = []
+    for line in text.split("\n"):
+        cleaned = _MARKERS.sub(join, line)
+        if cleaned == line:
+            lines.append(line)
+            continue
+        indent = line[:len(line) - len(line.lstrip(" \t"))]
+        cleaned = cleaned.strip(" \t")
+        if cleaned:
+            lines.append(indent + cleaned)
+    return "\n".join(lines).strip(), found
 
 
 def _image_part(image: Any, media_resolution: str) -> types.Part:
@@ -256,19 +304,26 @@ class GeminiProvider(VisionProvider):
 
     @handle_provider_error
     def extract_text(self, image_path: Path, prompt: str, strips: int = 0,
-                     media_resolution: Optional[str] = None, thinking_level: Optional[str] = None) -> str:
+                     media_resolution: Optional[str] = None, thinking_level: Optional[str] = None,
+                     sentence_markers: bool = False) -> str:
         """Read the text on a page image, optionally with full-resolution strips of it."""
         image = self.load_image(image_path)
         images = [image, *self.split_strips(image, strips)] if strips > 0 else [image]
         if strips > 0:
             prompt += STRIPS_NOTE.format(count=strips)
+        if sentence_markers:
+            prompt += MARKERS_NOTE.format(marker=SENTENCE_MARKER)
         if media_resolution:
             images = [_image_part(im, media_resolution) for im in images]
         heavy = strips > 0 or media_resolution == "ultra_high"
         response = self._generate_with_retry([prompt, *images], _HEAVY_REQUEST_TIMEOUT_S if heavy else None,
                                              thinking_level)
         _log_usage(image_path.name, response)
-        return _reply_text(response, blank_ok=True)
+        text = _reply_text(response, blank_ok=True)
+        if sentence_markers:
+            text, found = strip_markers(text)
+            logger.info(f"sentence markers {image_path.name}: {found} removed")
+        return text
 
     @handle_provider_error
     def generate_text(self, prompt: str) -> str:

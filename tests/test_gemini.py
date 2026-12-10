@@ -7,12 +7,15 @@ from PIL import Image
 
 from basira_vision.providers import gemini
 from basira_vision.providers.gemini import (
+    MARKERS_NOTE,
+    SENTENCE_MARKER,
     GeminiProvider,
     _is_retryable_code,
     _retry_delay,
     _validate_base_url,
     describe_api_error,
     describe_transport_error,
+    strip_markers,
 )
 from basira_vision.utils.errors import (
     AuthenticationError,
@@ -93,6 +96,7 @@ class StubModels:
         return outcome
 
     def generate_content(self, model, contents):
+        self.contents = contents
         return self._next()
 
     def get(self, model, config=None):
@@ -283,3 +287,64 @@ def test_token_usage_is_logged_for_the_log_file_and_a_prompt_never_with_its_text
         ("DEBUG", "Prompt: 36 chars"),
         ("INFO", "usage text: prompt=1200 thoughts=30 output=450"),
     ]
+
+
+# ---------------------------------------------------------------------------- sentence markers
+
+
+@pytest.mark.parametrize(
+    ("reply_text", "cleaned", "found"),
+    [
+        ("One. [sentence] Two. [sentence]", "One. Two.", 2),
+        ("# Heading [sentence]\n\nOne.[sentence]Two. [sentence]", "# Heading\n\nOne. Two.", 3),
+        ("Heading\n[sentence]\n\nOne. [sentence]\n[sentence]\nTwo. [Sentence]", "Heading\n\nOne.\nTwo.", 4),
+        ('"A quote. [sentence]" he said. \\[sentence\\]', '"A quote." he said.', 2),
+        ("- one [sentence]\n    two [sentence] three [sentence]", "- one\n    two three", 3),
+        ("[sentence] One. [sentence] [sentence]", "One.", 2),
+        ("Нохчийн мотт. [sentence]ХӀара книга: [sentence]",
+         "Нохчийн мотт. ХӀара книга:", 2),
+        ("[sentence]", "", 1),
+    ],
+)
+def test_markers_are_removed_with_the_blanks_they_brought(reply_text, cleaned, found):
+    assert strip_markers(reply_text) == (cleaned, found)
+
+
+def test_text_without_markers_is_left_as_it_is():
+    text = "A sentence stays a sentence.\n\n  An indented line, with  two blanks.  \nThe end"
+    assert strip_markers(text) == (text, 0)
+
+
+def test_sentence_markers_are_asked_for_and_removed_from_the_page(monkeypatch, page_image, caplog):
+    provider = provider_with([reply("One. [sentence] Two. [sentence]\n\n## Part [sentence]")], monkeypatch)
+    with caplog.at_level("INFO", logger="basira_vision"):
+        assert provider.extract_text(page_image, "read", sentence_markers=True) == "One. Two.\n\n## Part"
+    prompt = provider.client.models.contents[0]
+    assert prompt == "read" + MARKERS_NOTE.format(marker=SENTENCE_MARKER) and "Write [sentence] after" in prompt
+    assert f"sentence markers {page_image.name}: 3 removed" in caplog.text
+
+
+def test_the_marker_note_comes_after_the_strips_note(monkeypatch, page_image):
+    provider = provider_with([reply("text")], monkeypatch)
+    provider.client.models.generate_content = lambda model, contents, config=None: (
+        setattr(provider.client.models, "contents", contents) or reply("text"))
+    provider.extract_text(page_image, "read", strips=2, sentence_markers=True)
+    prompt = provider.client.models.contents[0]
+    assert prompt.index("IMAGES:") < prompt.index("SENTENCE MARKERS:")
+
+
+def test_without_the_option_nothing_is_asked_and_nothing_removed(monkeypatch, page_image):
+    provider = provider_with([reply("The tag [sentence] is printed on this page.")], monkeypatch)
+    assert provider.extract_text(page_image, "read") == "The tag [sentence] is printed on this page."
+    assert provider.client.models.contents[0] == "read"
+
+
+def test_a_page_of_markers_only_is_a_blank_page(monkeypatch, page_image):
+    provider = provider_with([reply("[sentence]")], monkeypatch)
+    assert provider.extract_text(page_image, "read", sentence_markers=True) == ""
+
+
+def test_a_page_still_stopped_with_markers_fails(monkeypatch, page_image):
+    provider = provider_with([reply("One. [sentence]", "RECITATION")], monkeypatch)
+    with pytest.raises(UnfinishedReplyError, match="RECITATION"):
+        provider.extract_text(page_image, "read", sentence_markers=True)

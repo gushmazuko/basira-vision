@@ -23,7 +23,8 @@ class VisionProvider(ABC):
 
     @abstractmethod
     def extract_text(self, image_path: Path, prompt: str, strips: int = 0,
-                     media_resolution: Optional[str] = None, thinking_level: Optional[str] = None) -> str:
+                     media_resolution: Optional[str] = None, thinking_level: Optional[str] = None,
+                     sentence_markers: bool = False) -> str:
         """Return the text the model reads from a page image.
 
         With ``strips`` > 0 the model also gets that many overlapping
@@ -32,6 +33,9 @@ class VisionProvider(ABC):
         budget the model spends on each image; None keeps the model default.
         ``thinking_level`` (low, medium, high, xhigh) sets the reasoning effort;
         None keeps the model default.
+        With ``sentence_markers`` the model is asked to write a marker after every sentence,
+        and the markers are removed from the text that is returned: a reply that repeats a
+        known text word for word may be stopped by the model's provider.
         """
 
     @abstractmethod
