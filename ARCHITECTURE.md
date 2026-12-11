@@ -34,11 +34,13 @@ src/basira_vision/
 │   └── plain.py               logfmt and JSON lines for logs and scripts
 ├── providers/
 │   ├── base.py                VisionProvider interface: extract_text, generate_text, check_connection
-│   └── gemini.py              Gemini-protocol client: Google API or a compatible gateway,
+│   ├── gemini.py              Gemini-protocol client: Google API or a compatible gateway,
 │                              retries on 408/429/5xx and transport errors, honors Retry-After,
 │                              announces every retry through on_retry; for OCR also page strips,
 │                              media resolution and thinking level, 300 s timeout for heavy requests,
 │                              and sentence markers: asked for in the prompt, removed from the reply
+│   └── agy.py                 the same interface over the Antigravity CLI: one `agy --print` run per
+│                              request in an empty temporary folder, the reply read from its JSON output
 ├── processing/
 │   ├── pdf_converter.py       page count, --page-range parsing, page rendering (PyMuPDF)
 │   ├── prompt_loader.py       prompt lookup: user --prompts-dir first, then built-ins
@@ -106,7 +108,27 @@ every page. That gives the resume behavior:
   the page is written, so nothing downstream ever sees one. It is a way to
   get a reply, not a setting of the text: it is not recorded in the
   frontmatter, any run may add it (also a `--resume`), and the commands a
-  run suggests keep it.
+  run suggests keep it;
+- the backend (`--backend`, `BASIRA_BACKEND`; `providers/__init__.py::create_provider`)
+  chooses how the model is reached and nothing else: `gemini` sends an HTTP
+  request, `agy` runs the Antigravity CLI. Like the sentence markers it is
+  not compared with the file, so a book can be continued through the other
+  one; `ai_provider` in the frontmatter says what the file was started
+  with. With `agy` (`providers/agy.py`) the page image and its strips are
+  files in a temporary folder that holds nothing else, the CLI is started
+  there with `--sandbox` and without slash commands, in a process group of
+  its own (a first Ctrl-C lets the page finish, as with a request), and the
+  folder is removed afterwards. The CLI is an agent and answers in its own
+  words when there is nothing to transcribe, so the prompt gives it two
+  fixed replies: `[blank page]` becomes a blank page and `[cannot read]`
+  fails the page. Any result other than `SUCCESS` with text fails the page
+  too; a message about a quota or the sign-in stops the run like a rate
+  limit or a rejected key. Every run is a conversation in the CLI's history,
+  which the provider removes again (`AgyProvider._forget`): only its own
+  run's conversation, only when the output names it by a whole ID (the CLI
+  would also match the start of one), never with a filter, and a removal
+  that fails is logged and does not fail the page. There is no finish reason to read, and
+  `--media-resolution` is refused before the run starts.
 
 A failed page keeps its reason inside the marker and has no body. Pandoc
 drops HTML comments, so a failure never reaches the typeset book. Text

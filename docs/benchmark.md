@@ -89,6 +89,24 @@ differ slightly from the table above).
 - **The prompt.** Removing single rules or rewriting the Chechen prompt from
   scratch did not reduce the total; two added prohibitions made it worse.
 
+## Through the Antigravity CLI
+
+The same eight pages were also read through the Antigravity CLI, before the
+`agy` backend was written: a script ran `agy` once per page with basira's
+Chechen prompt and the page image as a file, the way the backend does now
+(`agy` 1.5.29, model `gemini-4-hydrogen-high`). One run per setup, scored
+the same way:
+
+| Setup | Wrong words per 1,000 |
+|---|---:|
+| page only | 4.1 |
+| 3 strips | 3.7 |
+
+Both lie inside the ranges of the API results above. One run does not show
+whether strips help as much through the CLI as through the API. A page took
+58–66 s on average with four pages read at once, against a median of 28 s
+through the API.
+
 ## Limits
 
 - One book, one language, about 2,400 words. Other books, scripts and models

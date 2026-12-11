@@ -6,6 +6,18 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-11
+
+A book can be read through the Antigravity CLI instead of the API.
+
+### Added
+
+- Read a book through the Antigravity CLI, without an API key: `basira ocr mybook.pdf --backend agy` runs `agy` once for every page, with the same prompt
+- Use `--backend agy` with `basira capture` and `basira translate` as well
+- Choose it once for a folder with `BASIRA_BACKEND=agy` in the environment or in `.env`
+- Continue a book the other way: `--resume --backend agy` works on a book that was started through the API, and `--resume --backend gemini` on one started through the CLI
+- Keep the history of `agy` clean: the conversation of every page is removed from it again once the page is read
+
 ## [0.4.0] - 2026-12-10
 
 Pages that failed because Gemini stopped its reply with RECITATION can be read in another way.
@@ -139,7 +151,8 @@ First public release.
 - Add custom prompt directories (`--prompts-dir`, `BASIRA_PROMPTS_DIR`)
 - Add Gemini-protocol gateways through `GEMINI_BASE_URL`
 
-[Unreleased]: https://github.com/gushmazuko/basira-vision/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/gushmazuko/basira-vision/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/gushmazuko/basira-vision/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/gushmazuko/basira-vision/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/gushmazuko/basira-vision/compare/v0.2.4...v0.3.0
 [0.2.4]: https://github.com/gushmazuko/basira-vision/compare/v0.2.3...v0.2.4

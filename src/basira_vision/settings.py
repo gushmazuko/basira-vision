@@ -28,6 +28,11 @@ class Settings(BaseSettings):
         validation_alias="GEMINI_BASE_URL",
         description="Gemini-protocol service root (gateway), no /v1, /v1beta or /openai suffix",
     )
+    backend: str = Field(
+        default="gemini",
+        validation_alias="BASIRA_BACKEND",
+        description="How the model is reached: gemini (API or gateway) or agy (the Antigravity CLI)",
+    )
     output_dir: Optional[Path] = Field(default=None, validation_alias="BASIRA_OUTPUT_DIR")
     prompts_dir: Optional[Path] = Field(default=None, validation_alias="BASIRA_PROMPTS_DIR")
 

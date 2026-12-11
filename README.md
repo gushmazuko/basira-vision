@@ -333,6 +333,43 @@ The gateway has to implement the native Gemini endpoint
 `/v1/chat/completions` alone is not enough. The base URL is checked at
 startup: it must be the service root, without `/v1`, `/v1beta` or `/openai`.
 
+## Through the Antigravity CLI
+
+If you use Google Antigravity, basira can reach the model through its
+command-line program `agy` instead of the API. No API key is needed: the
+CLI works with the account you signed in with (`agy login`), under that
+account's plan and terms.
+
+```bash
+basira ocr mybook.pdf --source-language chechen --backend agy
+```
+
+To use it for every command in a folder, set `BASIRA_BACKEND=agy` in the
+environment or in `.env`; `--backend gemini` then goes back to the API for
+one command.
+
+For every page basira puts the page image (and its strips) into an empty
+temporary folder and runs `agy` there once, in its headless mode, with the
+same prompt. The reply becomes the page. Everything else works as before:
+`--resume`, `--strips`, `--sentence-markers`, `capture`, `translate`, the
+log file. A book started through the API can be continued with
+`--resume --backend agy`, and the other way round.
+
+What is different:
+
+- Model names are the CLI's own (`agy models`); `--thinking-level` is
+  passed to it as `--effort`.
+- `--media-resolution` cannot be used: the CLI opens the image itself.
+- A page took about a minute in our runs, roughly twice as long as through
+  the API.
+- Every page counts against your Antigravity quota (`agy usage`).
+- Every page is one conversation of the CLI. basira removes it from the
+  CLI's history again once the page is read, so a book does not leave
+  hundreds of entries there; your other conversations are not touched.
+
+On our test pages the accuracy was in the same range as through the API:
+see [docs/benchmark.md](docs/benchmark.md). The backend was tested on macOS.
+
 ## Usage
 
 Every command documents its options: `basira <command> --help`. All of
@@ -351,6 +388,7 @@ shows), `-v`/`--verbose` and `--no-log` (see [The log file](#the-log-file)).
 | `--media-resolution` | token budget per image: `low`, `medium`, `high` or `ultra_high` (default: the model's; leave it unset) |
 | `--sentence-markers` | ask the model for a marker after every sentence and remove the markers from the text: for pages the model stops with RECITATION; not recorded in the file, type it on every run that needs it |
 | `--model`, `-m` | model name, overrides `GEMINI_MODEL` |
+| `--backend` | how the model is reached: `gemini` (default: the API or a gateway) or `agy` (see [Through the Antigravity CLI](#through-the-antigravity-cli)); overrides `BASIRA_BACKEND` |
 | `--custom-prompt` | prompt text, or a path to a prompt file |
 | `--prompts-dir` | your own prompt directory (see [docs/prompts.md](docs/prompts.md)) |
 | `--output-dir` | workspace directory (default `./workspace`) |
@@ -393,7 +431,7 @@ between has to allow that. The measurements are in [Accuracy](#accuracy).
 
 | Option | Purpose |
 |--------|---------|
-| `--source-language`, `--strips`, `--thinking-level`, `--media-resolution`, `--sentence-markers`, `--model`, `--custom-prompt`, `--prompts-dir`, `--output-dir` | the same as for `ocr` |
+| `--source-language`, `--strips`, `--thinking-level`, `--media-resolution`, `--sentence-markers`, `--model`, `--backend`, `--custom-prompt`, `--prompts-dir`, `--output-dir` | the same as for `ocr` |
 | `--host` | address to listen on (default `0.0.0.0`: every network interface of the computer) |
 | `--port` | port to listen on (default 8765; `0` takes any free port) |
 
@@ -406,6 +444,7 @@ continued, and a page is replaced only when you retake it on the phone.
 |--------|---------|
 | `--target-language` | `english` (default), `arabic`, `chechen`, `french`, `german`, `russian`, or your own |
 | `--model`, `-m` | model name |
+| `--backend` | `gemini` (default) or `agy`, as for `ocr` |
 | `--custom-prompt` | prompt text or file with `{text}`, optionally `{context_section}` and `{source_language}` |
 | `--prompts-dir` | your own prompt directory |
 | `-o`, `--output` | output file (default `<name>_<language>.md` next to the input) |
@@ -440,9 +479,10 @@ Environment variables, or a `.env` file in the current directory:
 
 | Variable | Purpose |
 |----------|---------|
-| `GEMINI_API_KEY` | API key (required; `GOOGLE_API_KEY` also works) |
+| `GEMINI_API_KEY` | API key (required, except with the `agy` backend; `GOOGLE_API_KEY` also works) |
 | `GEMINI_MODEL` | model name, default `gemini-4-hydrogen` |
 | `GEMINI_BASE_URL` | Gemini-protocol gateway, see above |
+| `BASIRA_BACKEND` | `gemini` (default) or `agy`, see [Through the Antigravity CLI](#through-the-antigravity-cli) |
 | `BASIRA_OUTPUT_DIR` | workspace directory, default `./workspace` |
 | `BASIRA_PROMPTS_DIR` | your own prompt directory |
 
@@ -481,8 +521,9 @@ basira ocr book.pdf --prompts-dir prompts
 
 ## Limitations
 
-- **Gemini protocol only.** Other models work through a Gemini-compatible
-  gateway (see above). There is no native client for OpenAI-compatible APIs.
+- **Gemini protocol or the Antigravity CLI only.** Other models work through
+  a Gemini-compatible gateway (see above). There is no native client for
+  OpenAI-compatible APIs.
 - **The translation context is one page.** A name that first appears on
   page 5 and comes back on page 200 is not guaranteed to be translated the
   same way. There is no glossary yet.

@@ -32,7 +32,7 @@ from .processing.translation import (
     previous_page_context,
     render_prompt,
 )
-from .providers import VisionProvider, create_provider
+from .providers import BACKEND_NAMES, BACKENDS, VisionProvider, create_provider
 from .providers.gemini import MEDIA_RESOLUTIONS, THINKING_LEVELS
 from .settings import Settings
 from .ui import LOG_FORMATS, Hint, Journal, Reporter, display_path, print_result_path
@@ -41,8 +41,6 @@ from .ui.state import pages_label
 from .utils.constants import DEFAULT_TARGET_LANGUAGE, SeparatorType
 from .utils.errors import AuthenticationError, BasiraError, ConfigurationError, EndpointUnreachableError
 from .utils.pages import PageFile, describe_existing, read_page_document, split_frontmatter
-
-PROVIDER_NAME = "Gemini"
 
 
 class CommandError(BasiraError):
@@ -477,8 +475,24 @@ def _translation_of(path: Path) -> bool:
         return False
 
 
-def _connect(settings: Settings, model: Optional[str], reporter: Reporter) -> VisionProvider:
-    if not settings.gemini_api_key:
+_BACKEND_HELP = ("How the model is reached: gemini (the API or a gateway) or agy (the Antigravity CLI, "
+                 "signed in with agy login) (default: gemini, env: BASIRA_BACKEND)")
+
+
+def _backend(settings: Settings, typed: Optional[str], media_resolution: Optional[str] = None) -> str:
+    """The backend of this run: --backend, then BASIRA_BACKEND, then gemini."""
+    backend = (typed or settings.backend or "gemini").strip().lower()
+    if backend not in BACKENDS:
+        raise ConfigurationError(f"BASIRA_BACKEND must be one of {', '.join(BACKENDS)}, not {settings.backend!r}")
+    if backend == "agy" and media_resolution:
+        raise CommandError("--media-resolution cannot be used with the agy backend: the Antigravity CLI opens "
+                           "the page image itself. Nothing was changed.",
+                           [Hint("try", "the same command without --media-resolution, or with --backend gemini")])
+    return backend
+
+
+def _connect(settings: Settings, model: Optional[str], reporter: Reporter, backend: str = "gemini") -> VisionProvider:
+    if backend == "gemini" and not settings.gemini_api_key:
         raise CommandError("GEMINI_API_KEY is not set", [
             Hint("set it", "export GEMINI_API_KEY=your_key", note="or put it in a .env file in this directory"),
             Hint("get one", "https://aistudio.google.com/"),
@@ -488,6 +502,7 @@ def _connect(settings: Settings, model: Optional[str], reporter: Reporter) -> Vi
             api_key=settings.gemini_api_key,
             model_name=model or settings.gemini_model,
             base_url=settings.gemini_base_url or None,
+            backend=backend,
         )
     except ValueError as e:
         raise ConfigurationError(str(e)) from e
@@ -495,21 +510,30 @@ def _connect(settings: Settings, model: Optional[str], reporter: Reporter) -> Vi
     try:
         warning = provider.check_connection()
     except EndpointUnreachableError as e:
+        if backend == "agy":
+            raise CommandError(f"cannot use the agy backend: {e}", [
+                Hint("install", "the Antigravity CLI, so that the agy command works in this terminal"),
+                Hint("or", "run the command with --backend gemini"),
+            ]) from None
         if settings.gemini_base_url:
             hint = Hint("check", f"is the gateway running?  curl {settings.gemini_base_url.rstrip('/')}/v1beta/models")
         else:
             hint = Hint("check", "your network connection")
         raise CommandError(f"cannot reach the model endpoint: {e}", [hint]) from None
     except AuthenticationError as e:
+        if backend == "agy":
+            raise CommandError(str(e), [Hint("sign in", "agy login", command=False)]) from None
         raise CommandError(str(e), [Hint("check", "GEMINI_API_KEY (environment or .env)")]) from None
     if warning:
         reporter.warn(warning)
     return provider
 
 
-def _model_details(settings: Settings, model: Optional[str], provider: VisionProvider) -> str:
+def _model_details(settings: Settings, model: Optional[str], provider: VisionProvider, backend: str = "gemini") -> str:
     details = model or settings.gemini_model
-    if settings.gemini_base_url:
+    if backend == "agy":
+        details += " via agy"
+    elif settings.gemini_base_url:
         details += f" via {provider.endpoint}"
     return details
 
@@ -620,8 +644,8 @@ def main():
     phone camera into the same markdown as step 1.
 
     Configuration comes from the environment or a .env file:
-    GEMINI_API_KEY (required), GEMINI_MODEL, GEMINI_BASE_URL,
-    BASIRA_OUTPUT_DIR, BASIRA_PROMPTS_DIR.
+    GEMINI_API_KEY (required, except with --backend agy), GEMINI_MODEL,
+    GEMINI_BASE_URL, BASIRA_BACKEND, BASIRA_OUTPUT_DIR, BASIRA_PROMPTS_DIR.
 
     Exit codes: 0 done, 3 done with failed pages, 1 error or stopped, 2 invalid usage,
     130 paused with Ctrl-C.
@@ -646,6 +670,7 @@ def main():
               help="Reasoning effort (model default if not set)")
 @click.option("--sentence-markers", is_flag=True, help=_MARKERS_HELP)
 @click.option("--model", "-m", help="Model name (overrides GEMINI_MODEL)")
+@click.option("--backend", type=click.Choice(BACKENDS, case_sensitive=False), help=_BACKEND_HELP)
 @click.option("--custom-prompt", help="OCR prompt text, or a path to a prompt file")
 @click.option("--prompts-dir", type=click.Path(file_okay=False, path_type=Path),
               help="Extra prompt directory searched before the built-in one (env: BASIRA_PROMPTS_DIR)")
@@ -659,7 +684,7 @@ def main():
                     "(the other pages stay; options you type apply to the replaced pages only)")
 @_command("ocr")
 def ocr(reporter, pdf_file, source_language, page_range, dpi, strips, media_resolution, thinking_level,
-        sentence_markers, model, custom_prompt, prompts_dir, output_dir, image_format, no_images, resume,
+        sentence_markers, model, backend, custom_prompt, prompts_dir, output_dir, image_format, no_images, resume,
         overwrite, force_restart):
     """Read every page of a scanned PDF with a vision model into markdown.
 
@@ -677,10 +702,11 @@ def ocr(reporter, pdf_file, source_language, page_range, dpi, strips, media_reso
     document_dir = settings.workspace_dir(output_dir) / pdf_file.stem
     output_path = document_dir / f"{pdf_file.stem}.md"
     reporter.log_to(output_path)
-    # Sentence markers are a way to get a reply, not a setting of the text: they are not recorded
-    # in the file, and any run may add them, also a --resume.
+    # Sentence markers and the backend are ways to get a reply, not settings of the text: they are
+    # not compared with the file, and any run may choose them, also a --resume.
     base = ["ocr", pdf_file, *_option("--page-range", page_range), *_option("--output-dir", output_dir),
-            *(["--no-images"] if no_images else []), *(["--sentence-markers"] if sentence_markers else [])]
+            *(["--no-images"] if no_images else []), *(["--sentence-markers"] if sentence_markers else []),
+            *_option("--backend", backend and backend.lower())]
     run_settings = {
         "source_language": source_language.strip().lower(),
         "ai_model": model or settings.gemini_model,
@@ -738,7 +764,8 @@ def ocr(reporter, pdf_file, source_language, page_range, dpi, strips, media_reso
     rerun = command(run_settings, prompt_arg, typed_settings)
     _refuse_overwrite(output_path, total, resume, overwrite, rerun, requested if partial else None)
 
-    provider = _connect(settings, model_name, reporter)
+    backend = _backend(settings, backend, media_resolution)
+    provider = _connect(settings, model_name, reporter, backend)
     replacing = overwrite and output_path.exists()
     page_file = PageFile(
         output_path,
@@ -747,7 +774,7 @@ def ocr(reporter, pdf_file, source_language, page_range, dpi, strips, media_reso
             "title": "",
             "author": "",
             "source_language": source_language,
-            "ai_provider": PROVIDER_NAME,
+            "ai_provider": BACKEND_NAMES[backend],
             "ai_model": model_name,
             "basira_version": __version__,
             **{key: run_settings[key] for key in _OCR_SETTINGS if key not in ("source_language", "ai_model")},
@@ -766,7 +793,7 @@ def ocr(reporter, pdf_file, source_language, page_range, dpi, strips, media_reso
     done_before = completed - set(todo)
     if done_before:
         details.append(f"{len(done_before)} done earlier")
-    details += [f"prompt {prompt_label}", _model_details(settings, model_name, provider), f"{dpi} dpi"]
+    details += [f"prompt {prompt_label}", _model_details(settings, model_name, provider, backend), f"{dpi} dpi"]
     if strips:
         details.append(f"page + {strips} strips")
     if media_resolution:
@@ -861,6 +888,7 @@ def _book_name(ctx, param, value: str) -> str:
               help="Reasoning effort (model default if not set)")
 @click.option("--sentence-markers", is_flag=True, help=_MARKERS_HELP)
 @click.option("--model", "-m", help="Model name (overrides GEMINI_MODEL)")
+@click.option("--backend", type=click.Choice(BACKENDS, case_sensitive=False), help=_BACKEND_HELP)
 @click.option("--custom-prompt", help="OCR prompt text, or a path to a prompt file")
 @click.option("--prompts-dir", type=click.Path(file_okay=False, path_type=Path),
               help="Extra prompt directory searched before the built-in one (env: BASIRA_PROMPTS_DIR)")
@@ -872,7 +900,7 @@ def _book_name(ctx, param, value: str) -> str:
               help="Port to listen on (0: any free port)")
 @_command("capture")
 def capture(reporter, name, source_language, strips, media_resolution, thinking_level, sentence_markers, model,
-            custom_prompt, prompts_dir, output_dir, host, port):
+            backend, custom_prompt, prompts_dir, output_dir, host, port):
     """Read the pages of a paper book from a phone camera.
 
     Shows a QR code and an address to open on a phone that is on the same
@@ -887,7 +915,8 @@ def capture(reporter, name, source_language, strips, media_resolution, thinking_
     images_dir = document_dir / "images"
     reporter.log_to(output_path)
     base = ["capture", name, *_option("--output-dir", output_dir), *_option("--host", host, "0.0.0.0"),
-            *_option("--port", port, 8765), *(["--sentence-markers"] if sentence_markers else [])]
+            *_option("--port", port, 8765), *(["--sentence-markers"] if sentence_markers else []),
+            *_option("--backend", backend and backend.lower())]
     run_settings = {
         "source_language": source_language.strip().lower(),
         "ai_model": model or settings.gemini_model,
@@ -931,7 +960,8 @@ def capture(reporter, name, source_language, strips, media_resolution, thinking_
     model_name, strips = run_settings["ai_model"], run_settings["strips"]
     media_resolution, thinking_level = run_settings["media_resolution"], run_settings["thinking_level"]
 
-    provider = _connect(settings, model_name, reporter)
+    backend = _backend(settings, backend, media_resolution)
+    provider = _connect(settings, model_name, reporter, backend)
     try:
         server = CaptureServer(None, host, port, new_key())
     except OSError as e:
@@ -953,7 +983,7 @@ def capture(reporter, name, source_language, strips, media_resolution, thinking_
                         "title": "",
                         "author": "",
                         "source_language": run_settings["source_language"],
-                        "ai_provider": PROVIDER_NAME,
+                        "ai_provider": BACKEND_NAMES[backend],
                         "ai_model": model_name,
                         "basira_version": __version__,
                         **{key: run_settings[key] for key in _CAPTURE_SETTINGS
@@ -980,7 +1010,7 @@ def capture(reporter, name, source_language, strips, media_resolution, thinking_
                     details.append(f"{len(done_before)} done earlier")
                 if to_read:
                     details.append(f"{len(to_read)} to read")
-                details += [f"prompt {prompt_label}", _model_details(settings, model_name, provider)]
+                details += [f"prompt {prompt_label}", _model_details(settings, model_name, provider, backend)]
                 if strips:
                     details.append(f"page + {strips} strips")
                 if media_resolution:
@@ -1063,6 +1093,7 @@ def capture(reporter, name, source_language, strips, media_resolution, thinking_
 @click.option("--target-language", default=DEFAULT_TARGET_LANGUAGE, show_default=True,
               help="Translation prompt template, named after the target language")
 @click.option("--model", "-m", help="Model name (overrides GEMINI_MODEL)")
+@click.option("--backend", type=click.Choice(BACKENDS, case_sensitive=False), help=_BACKEND_HELP)
 @click.option("--custom-prompt",
               help="Translation prompt text or file; must contain {text}, "
                    "may use {context_section} and {source_language}")
@@ -1073,7 +1104,7 @@ def capture(reporter, name, source_language, strips, media_resolution, thinking_
 @click.option("--resume", is_flag=True, help="Keep finished pages and translate only missing or failed ones")
 @_overwrite_options("Delete the existing translation and start over")
 @_command("translate")
-def translate(reporter, markdown_file, target_language, model, custom_prompt, prompts_dir, output,
+def translate(reporter, markdown_file, target_language, model, backend, custom_prompt, prompts_dir, output,
               resume, overwrite, force_restart):
     """Translate an OCR markdown file page by page with a sliding window.
 
@@ -1097,7 +1128,7 @@ def translate(reporter, markdown_file, target_language, model, custom_prompt, pr
     reporter.log_to(output_path)
     # Without -o the output file is named after the target language, so it is part of where to look.
     base = ["translate", markdown_file, *([] if output else ["--target-language", target_language]),
-            *_option("--output", output)]
+            *_option("--output", output), *_option("--backend", backend and backend.lower())]
     run_settings = {
         "target_language": target_language,
         "ai_model": model or settings.gemini_model,
@@ -1136,7 +1167,8 @@ def translate(reporter, markdown_file, target_language, model, custom_prompt, pr
     rerun = command(run_settings, prompt_arg)
     _refuse_overwrite(output_path, len(pages), resume, overwrite, rerun)
 
-    provider = _connect(settings, model_name, reporter)
+    backend = _backend(settings, backend)
+    provider = _connect(settings, model_name, reporter, backend)
     replacing = overwrite and output_path.exists()
     try:
         source_file = str(markdown_file.resolve().relative_to(output_path.resolve().parent))
@@ -1151,7 +1183,7 @@ def translate(reporter, markdown_file, target_language, model, custom_prompt, pr
             "source_file": source_file,
             "source_language": source_language or None,
             "target_language": run_settings["target_language"],
-            "ai_provider": PROVIDER_NAME,
+            "ai_provider": BACKEND_NAMES[backend],
             "ai_model": model_name,
             "basira_version": __version__,
             "custom_prompt": run_settings["custom_prompt"],
@@ -1168,7 +1200,8 @@ def translate(reporter, markdown_file, target_language, model, custom_prompt, pr
     details = [f"{len(pages)} pages"]
     if completed:
         details.append(f"{len(completed & {p.number for p in pages})} done earlier")
-    details += [f"{source_language or 'auto'} → {target_language}", _model_details(settings, model_name, provider)]
+    details += [f"{source_language or 'auto'} → {target_language}",
+                _model_details(settings, model_name, provider, backend)]
     reporter.emit(RunStarted("translate", display_path(markdown_file), display_path(output_path),
                              " · ".join(details), pages=[p.number for p in pages],
                              todo=[pages[i].number for i in todo], done_before=sorted(completed)))
